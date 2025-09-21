@@ -1,0 +1,483 @@
+local library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Consistt/Ui/main/UnLeaked"))()
+library.rank = "developer"
+
+-- Watermark
+local Wm = library:Watermark("xsx example | v" .. library.version ..  " | " .. library:GetUsername() .. " | rank: " .. library.rank)
+local FpsWm = Wm:AddWatermark("fps: " .. library.fps)
+coroutine.wrap(function()
+    while wait(0.75) do
+        FpsWm:Text("fps: " .. library.fps)
+    end
+end)()
+
+-- Library setup
+library.title = "Vigil"
+library:Introduction()
+wait(1)
+local Init = library:Init()
+
+-- Tabs
+local Tab1 = Init:NewTab("Aim", true)
+local Section1 = Tab1:NewSection("Aim Components")
+
+local Tab2 = Init:NewTab("Visuals", true)
+local Section2 = Tab2:NewSection("Visual Components")
+
+-- Services
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- Settings
+local settings = {
+    aimbotEnabled = false,
+    snappy = 50,
+    fovEnabled = false,
+    fovSize = 150,
+    aimPart = "Head",
+    maxDistance = 1000,
+    triggerbotEnabled = false,
+    targetLineEnabled = false,
+    teamCheckEnabled = false,
+    silentAimEnabled = false,
+    tracersEnabled = false,
+    nameESPEnabled = false,
+    distanceESPEnabled = false,
+    boxESPEnabled = false,
+    boxESPColor = Color3.fromRGB(255,0,0),
+    boxESPTeamCheck = false,
+    boxESPTeamColor = true,
+    headDotEnabled = false,
+    espMaxDistance = 1000 -- max distance for ESP
+}
+
+-- Hold state
+local holdingAim = false
+
+-- Input detection
+UserInputService.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 or input.KeyCode == Enum.KeyCode.LeftShift then
+        holdingAim = true
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 or input.KeyCode == Enum.KeyCode.LeftShift then
+        holdingAim = false
+    end
+end)
+
+-- FOV circle
+local fovCircle = Drawing.new("Circle")
+fovCircle.Color = Color3.fromRGB(255, 255, 255)
+fovCircle.Thickness = 1
+fovCircle.Visible = false
+fovCircle.Radius = settings.fovSize
+fovCircle.Filled = false
+fovCircle.Position = Vector2.new(0,0)
+
+-- Target line
+local targetLine = Drawing.new("Line")
+targetLine.Color = Color3.fromRGB(255,255,255)
+targetLine.Thickness = 1
+targetLine.Visible = false
+
+-- Tracers + Name ESP + Distance ESP storage
+local tracers = {}
+local nameTags = {}
+local distanceTags = {}
+
+-- Box ESP storage
+local espCache = {}
+
+-- Head Dot ESP storage
+local headDots = {}
+
+local function newVector2(...) return Vector2.new(...) end
+local function newColor3(...) return Color3.new(...) end
+local newDrawing = Drawing.new
+local tan, rad = math.tan, math.rad
+local round = function(...) local a={}; for i,v in next, table.pack(...) do a[i]=math.round(v); end return unpack(a); end
+local wtvp = function(pos) 
+    local a,b = Camera:WorldToViewportPoint(pos) 
+    return newVector2(a.X,a.Y), b, a.Z 
+end
+
+-- Box ESP functions
+local function createBoxEsp(player)
+    local drawings = {}
+
+    drawings.box = newDrawing("Square")
+    drawings.box.Thickness = 1
+    drawings.box.Filled = false
+    drawings.box.Color = settings.boxESPColor
+    drawings.box.Visible = false
+    drawings.box.ZIndex = 2
+
+    drawings.boxOutline = newDrawing("Square")
+    drawings.boxOutline.Thickness = 3
+    drawings.boxOutline.Filled = false
+    drawings.boxOutline.Color = newColor3()
+    drawings.boxOutline.Visible = false
+    drawings.boxOutline.ZIndex = 1
+
+    espCache[player] = drawings
+end
+
+local function removeBoxEsp(player)
+    if rawget(espCache, player) then
+        for _, drawing in next, espCache[player] do
+            drawing:Remove()
+        end
+        espCache[player] = nil
+    end
+end
+
+local function updateBoxEsp(player, drawings)
+    local character = player and player.Character
+    if character and character:FindFirstChild("HumanoidRootPart") then
+        local cframe = character:GetModelCFrame()
+        local position, visible, depth = wtvp(cframe.Position)
+        drawings.box.Visible = visible and settings.boxESPEnabled
+        drawings.boxOutline.Visible = visible and settings.boxESPEnabled
+
+        if cframe and visible then
+            local scaleFactor = 1 / (depth * tan(rad(Camera.FieldOfView / 2)) * 2) * 1000
+            local width, height = round(4 * scaleFactor, 5 * scaleFactor)
+            local x, y = round(position.X, position.Y)
+
+            drawings.box.Size = newVector2(width, height)
+            drawings.box.Position = newVector2(round(x - width/2), round(y - height/2))
+            drawings.box.Color = settings.boxESPTeamColor and player.TeamColor.Color or settings.boxESPColor
+
+            drawings.boxOutline.Size = drawings.box.Size
+            drawings.boxOutline.Position = drawings.box.Position
+        end
+    else
+        drawings.box.Visible = false
+        drawings.boxOutline.Visible = false
+    end
+end
+
+-- Head Dot ESP functions
+local function createHeadDot(player)
+    if not headDots[player] then
+        local dot = Drawing.new("Circle")
+        dot.Color = Color3.fromRGB(255,255,255)
+        dot.Thickness = 1
+        dot.Filled = true
+        dot.Visible = false
+        headDots[player] = dot
+    end
+end
+
+local function removeHeadDot(player)
+    if headDots[player] then
+        headDots[player]:Remove()
+        headDots[player] = nil
+    end
+end
+
+-- Initialize Box ESP and Head Dot for all players
+for _, player in next, Players:GetPlayers() do
+    if player ~= LocalPlayer then
+        createBoxEsp(player)
+        createHeadDot(player)
+    end
+end
+
+Players.PlayerAdded:Connect(function(player)
+    createBoxEsp(player)
+    createHeadDot(player)
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    removeBoxEsp(player)
+    removeHeadDot(player)
+    if tracers[player] then tracers[player]:Remove() tracers[player] = nil end
+    if nameTags[player] then nameTags[player]:Remove() nameTags[player] = nil end
+    if distanceTags[player] then distanceTags[player]:Remove() distanceTags[player] = nil end
+end)
+
+-- Helper: Get closest player to mouse
+local function getClosestPlayerToMouse()
+    local closestPlayer, shortestDistance = nil, math.huge
+    local mousePosition = UserInputService:GetMouseLocation()
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            if settings.teamCheckEnabled and player.Team == LocalPlayer.Team then
+                continue
+            end
+
+            local part = player.Character:FindFirstChild(settings.aimPart)
+            if part then
+                local partPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                if onScreen then
+                    local screenPos = Vector2.new(partPos.X, partPos.Y)
+                    local distanceToMouse = (screenPos - mousePosition).Magnitude
+                    local distanceToPlayer = (part.Position - LocalPlayer.Character.PrimaryPart.Position).Magnitude
+
+                    if settings.fovEnabled and distanceToMouse > settings.fovSize then
+                        continue
+                    end
+
+                    if distanceToPlayer > settings.maxDistance then
+                        continue
+                    end
+
+                    if distanceToMouse < shortestDistance then
+                        closestPlayer = player
+                        shortestDistance = distanceToMouse
+                    end
+                end
+            end
+        end
+    end
+
+    return closestPlayer
+end
+
+-- Silent Aim
+local silentAimHeartbeatConnection
+local silentAimInputConnection
+
+local function isLobbyVisible()
+    local mainGui = LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("MainGui")
+    return mainGui and mainGui.MainFrame and mainGui.MainFrame.Lobby and mainGui.MainFrame.Lobby.Currency and mainGui.MainFrame.Lobby.Currency.Visible
+end
+
+local function getClosestPlayerToMouseSilent()
+    local closestPlayer, shortestDistance = nil, math.huge
+    local mousePosition = UserInputService:GetMouseLocation()
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("Head") then
+            if settings.teamCheckEnabled and player.Team == LocalPlayer.Team then
+                continue
+            end
+            local headPosition, onScreen = Camera:WorldToViewportPoint(player.Character.Head.Position)
+            if onScreen then
+                local screenPosition = Vector2.new(headPosition.X, headPosition.Y)
+                local distance = (screenPosition - mousePosition).Magnitude
+                if distance < shortestDistance then
+                    closestPlayer = player
+                    shortestDistance = distance
+                end
+            end
+        end
+    end
+    return closestPlayer
+end
+
+local function lockCameraToHead(targetPlayer)
+    if targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("Head") then
+        local head = targetPlayer.Character.Head
+        local headPosition = Camera:WorldToViewportPoint(head.Position)
+        if headPosition.Z > 0 then
+            Camera.CFrame = CFrame.new(Camera.CFrame.Position, head.Position)
+        end
+    end
+end
+
+local function toggleSilentAim(enabled)
+    settings.silentAimEnabled = enabled
+
+    if enabled then
+        silentAimHeartbeatConnection = RunService.Heartbeat:Connect(function()
+            if not isLobbyVisible() then
+                local targetPlayer = getClosestPlayerToMouseSilent()
+                if targetPlayer then
+                    lockCameraToHead(targetPlayer)
+                end
+            end
+        end)
+
+        silentAimInputConnection = UserInputService.InputBegan:Connect(function(input, isProcessed)
+            if isProcessed or isLobbyVisible() then return end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                LocalPlayer:GetMouse():Click()
+            end
+        end)
+    else
+        if silentAimHeartbeatConnection then
+            silentAimHeartbeatConnection:Disconnect()
+            silentAimHeartbeatConnection = nil
+        end
+        if silentAimInputConnection then
+            silentAimInputConnection:Disconnect()
+            silentAimInputConnection = nil
+        end
+    end
+end
+
+toggleSilentAim(false)
+
+-- Main Loop
+RunService.RenderStepped:Connect(function()
+    local mousePos = UserInputService:GetMouseLocation()
+    local screenCenter = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y)
+
+    -- FOV Circle
+    fovCircle.Position = mousePos
+    fovCircle.Radius = settings.fovSize
+    fovCircle.Visible = settings.aimbotEnabled and settings.fovEnabled
+
+    -- Target Line
+    local target = getClosestPlayerToMouse()
+    if settings.targetLineEnabled and target and target.Character then
+        local part = target.Character:FindFirstChild(settings.aimPart)
+        if part then
+            local partPos = Camera:WorldToViewportPoint(part.Position)
+            targetLine.From = mousePos
+            targetLine.To = Vector2.new(partPos.X, partPos.Y)
+            targetLine.Visible = true
+        else
+            targetLine.Visible = false
+        end
+    else
+        targetLine.Visible = false
+    end
+
+    -- Reset Tracers / Name / Distance / HeadDots
+    for _, line in pairs(tracers) do line.Visible = false end
+    for _, text in pairs(nameTags) do text.Visible = false end
+    for _, text in pairs(distanceTags) do text.Visible = false end
+    for _, dot in pairs(headDots) do dot.Visible = false end
+
+    -- Tracers / Name / Distance / HeadDot ESP
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+            if settings.teamCheckEnabled and player.Team == LocalPlayer.Team then
+                continue
+            end
+
+            local hrp = player.Character.HumanoidRootPart
+            local head = player.Character:FindFirstChild("Head")
+            local hrpPos, hrpOnScreen = Camera:WorldToViewportPoint(hrp.Position)
+            local headPos, headOnScreen = head and Camera:WorldToViewportPoint(head.Position) or nil, head ~= nil
+            local distance = (LocalPlayer.Character.PrimaryPart.Position - hrp.Position).Magnitude
+
+            -- Skip if beyond ESP max distance
+            if distance > settings.espMaxDistance then
+                if tracers[player] then tracers[player].Visible = false end
+                if nameTags[player] then nameTags[player].Visible = false end
+                if distanceTags[player] then distanceTags[player].Visible = false end
+                if headDots[player] then headDots[player].Visible = false end
+                if espCache[player] then
+                    espCache[player].box.Visible = false
+                    espCache[player].boxOutline.Visible = false
+                end
+                continue
+            end
+
+            -- Tracers
+            if settings.tracersEnabled and hrpOnScreen then
+                if not tracers[player] then
+                    tracers[player] = Drawing.new("Line")
+                    tracers[player].Color = Color3.fromRGB(255,255,255)
+                    tracers[player].Thickness = 1
+                end
+                tracers[player].From = screenCenter
+                tracers[player].To = Vector2.new(hrpPos.X, hrpPos.Y)
+                tracers[player].Visible = true
+            end
+
+            -- Name ESP
+            if settings.nameESPEnabled and headOnScreen then
+                if not nameTags[player] then
+                    nameTags[player] = Drawing.new("Text")
+                    nameTags[player].Color = Color3.fromRGB(255,255,255)
+                    nameTags[player].Size = 14
+                    nameTags[player].Outline = true
+                    nameTags[player].Center = true
+                end
+                nameTags[player].Position = Vector2.new(headPos.X, headPos.Y - 20)
+                nameTags[player].Text = player.Name
+                nameTags[player].Visible = true
+            end
+
+            -- Distance ESP
+            if settings.distanceESPEnabled and headOnScreen then
+                if not distanceTags[player] then
+                    distanceTags[player] = Drawing.new("Text")
+                    distanceTags[player].Color = Color3.fromRGB(255,255,255)
+                    distanceTags[player].Size = 14
+                    distanceTags[player].Outline = true
+                    distanceTags[player].Center = true
+                end
+                distanceTags[player].Position = Vector2.new(headPos.X, headPos.Y - 8)
+                distanceTags[player].Text = tostring(math.floor(distance)) .. " studs"
+                distanceTags[player].Visible = true
+            end
+
+            -- Head Dot ESP
+            if settings.headDotEnabled and headOnScreen then
+                local dot = headDots[player]
+                dot.Radius = 3 / distance * 10
+                dot.Position = Vector2.new(headPos.X, headPos.Y)
+                dot.Visible = true
+            end
+        end
+    end
+
+    -- Aimbot
+    if settings.aimbotEnabled and holdingAim and target and target.Character then
+        local part = target.Character:FindFirstChild(settings.aimPart)
+        if part then
+            local partPos = Camera:WorldToViewportPoint(part.Position)
+            local mouse = UserInputService:GetMouseLocation()
+            local multiplier = settings.snappy / 100
+            mousemoverel(
+                (partPos.X - mouse.X) * multiplier,
+                (partPos.Y - mouse.Y) * multiplier
+            )
+        end
+    end
+
+    -- Box ESP
+    for player, drawings in next, espCache do
+        if settings.boxESPTeamCheck and player.Team == LocalPlayer.Team then
+            continue
+        end
+        if drawings and player ~= LocalPlayer then
+            updateBoxEsp(player, drawings)
+        end
+    end
+end)
+
+-- Triggerbot
+local player = LocalPlayer
+local mouse = player:GetMouse()
+RunService.RenderStepped:Connect(function()
+    if settings.triggerbotEnabled then
+        if mouse.Target and mouse.Target.Parent:FindFirstChild("Humanoid") and mouse.Target.Parent.Name ~= player.Name then
+            local targetPlayer = Players:GetPlayerFromCharacter(mouse.Target.Parent)
+            if settings.teamCheckEnabled and targetPlayer and targetPlayer.Team == player.Team then
+                return
+            end
+            mouse1press() wait() mouse1release()
+        end
+    end
+end)
+
+-- GUI Toggles / Sliders
+Tab1:NewToggle("Aimbot", false, function(value) settings.aimbotEnabled = value end)
+Tab1:NewSlider("Aimbot Strength", "", true, "/", {min = 1, max = 100, default = 50}, function(value) settings.snappy = value end)
+Tab1:NewToggle("Show FOV Circle", false, function(value) settings.fovEnabled = value end)
+Tab1:NewSlider("FOV Size", "", true, "/", {min = 50, max = 500, default = 150}, function(value) settings.fovSize = value end)
+Tab1:NewSelector("Aim Part", "Select body part", {"Head", "HumanoidRootPart"}, function(choice) settings.aimPart = choice end)
+Tab1:NewSlider("Max Lock Distance", "", true, "/", {min = 50, max = 2000, default = 1000}, function(value) settings.maxDistance = value end)
+Tab1:NewToggle("Triggerbot", false, function(value) settings.triggerbotEnabled = value end)
+Tab1:NewToggle("Target Line", false, function(value) settings.targetLineEnabled = value end)
+Tab1:NewToggle("Team Check", false, function(value) settings.teamCheckEnabled = value end)
+Tab1:NewToggle("Silent Aim", false, function(value) toggleSilentAim(value) end)
+
+Tab2:NewToggle("Tracers", false, function(value) settings.tracersEnabled = value end)
+Tab2:NewToggle("Name ESP", false, function(value) settings.nameESPEnabled = value end)
+Tab2:NewToggle("Distance ESP", false, function(value) settings.distanceESPEnabled = value end)
+Tab2:NewToggle("Box ESP", false, function(value) settings.boxESPEnabled = value end)
+Tab2:NewToggle("Head Dot ESP", false, function(value) settings.headDotEnabled = value end)
+Tab2:NewSlider("ESP Max Distance", "", true, "/", {min = 50, max = 5000, default = 1000}, function(value) settings.espMaxDistance = value end)
